@@ -33,6 +33,12 @@ You can also download and compile yourself by using `cargo install`:
 cargo install aegis-rs
 ```
 
+Or run it directly with Nix (flakes enabled):
+
+```sh
+nix run github:Granddave/aegis-rs -- ~/Documents/aegis-backup.json
+```
+
 ### Launching Aegis-rs with a Backup File
 
 To start Aegis-rs, simply pass the path to your backup file as an argument and enter password. For example:
