@@ -26,7 +26,7 @@ It contains two crates:
 
 ### Installation
 
-The easiest way to install Aegis-rs is by downloading a pre-compiled binary from the [latest release](https://github.com/Granddave/aegis-rs/releases).
+The easiest way to install Aegis-rs is by downloading a pre-compiled binary from the [latest release](https://github.com/Granddave/aegis-rs/releases/latest).
 
 You can also download and compile yourself by using `cargo install`:
 
