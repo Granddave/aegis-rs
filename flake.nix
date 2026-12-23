@@ -21,7 +21,6 @@
         pkgs = import nixpkgs {
           inherit system overlays;
         };
-        inherit (pkgs) lib;
 
         rustToolchain = pkgs.rust-bin.stable.latest.default.override {
           extensions = [
@@ -37,33 +36,7 @@
           rustc = rustToolchain;
         };
 
-        workspaceCargo = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-
-        aegis-rs = rustPlatform.buildRustPackage {
-          pname = "aegis-rs";
-          version = workspaceCargo.workspace.package.version;
-
-          src = lib.fileset.toSource {
-            root = ./.;
-            fileset = lib.fileset.unions [
-              ./Cargo.toml
-              ./Cargo.lock
-              ./crates
-              ./README.md
-            ];
-          };
-
-          cargoLock.lockFile = ./Cargo.lock;
-          cargoBuildFlags = [ "-p" "aegis-rs" ];
-          cargoTestFlags = [ "--workspace" ];
-
-          meta = {
-            description = "Aegis compatible OTP generator for the CLI";
-            homepage = "https://github.com/granddave/aegis-rs";
-            license = lib.licenses.gpl3Plus;
-            mainProgram = "aegis-rs";
-          };
-        };
+        aegis-rs = pkgs.callPackage ./package.nix { inherit rustPlatform; };
       in
       {
         packages = {
