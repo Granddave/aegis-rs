@@ -10,13 +10,12 @@ keywords = ["otp", "encryption", "2fa", "aegis"]
 categories = ["authentication", "cryptography", "parsing"]
 
 [dependencies]
-aes-gcm = "0.10"
-base64 = "0.22"
+aes-gcm = "0.11"
+base64 = "0.23"
 color-eyre.workspace = true
 hex = "0.4"
 libreauth = "0.18"
-password-hash = "0.5"
-scrypt = "0.11"
+scrypt = "0.12"
 serde.workspace = true
 serde_json.workspace = true
 

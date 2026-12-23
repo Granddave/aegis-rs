@@ -1,12 +1,7 @@
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::AeadMut};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 use base64::{Engine as _, engine::general_purpose};
 use color_eyre::eyre::{Result, eyre};
 use hex::FromHex;
-use password_hash::Output;
-use scrypt::{
-    Scrypt,
-    password_hash::{PasswordHasher, SaltString},
-};
 use serde::Deserialize;
 
 use crate::vault::{Vault, VaultDatabase};
@@ -64,19 +59,16 @@ enum DecryptionError {
 }
 
 /// Derive master key from password
-fn derive_key(password: &[u8], slot: &PasswordSlot) -> Result<Output> {
+fn derive_key(password: &[u8], slot: &PasswordSlot) -> Result<[u8; 32]> {
     let salt_bytes =
         Vec::from_hex(&slot.salt).map_err(|e| eyre!("Failed to decode salt hex: {}", e))?;
-    let salt = SaltString::encode_b64(&salt_bytes)?;
 
     let n = (slot.n as f32).log2() as u8;
-    let scrypt_params = scrypt::Params::new(n, slot.r, slot.p, 32)?;
-    let derived_key =
-        Scrypt.hash_password_customized(password, None, None, scrypt_params, &salt)?;
+    let scrypt_params = scrypt::Params::new(n, slot.r, slot.p)?;
+    let mut derived_key = [0u8; 32];
+    scrypt::scrypt(password, &salt_bytes, &scrypt_params, &mut derived_key)?;
 
-    derived_key
-        .hash
-        .ok_or(eyre!("Failed to get hash of derived key"))
+    Ok(derived_key)
 }
 
 fn decrypt_master_key(password: &str, slot: &Slot) -> Result<Vec<u8>, DecryptionError> {
@@ -103,10 +95,11 @@ fn decrypt_master_key(password: &str, slot: &Slot) -> Result<Vec<u8>, Decryption
     );
 
     // Decrypt master key
-    let mut cipher = Aes256Gcm::new(derived_key.as_bytes().into());
-    #[allow(deprecated)] // Allow from_slice until aes-gcm uses generic-array 1.x
+    let cipher = Aes256Gcm::new((&derived_key).into());
+    let key_nonce = Nonce::try_from(key_nonce.as_slice())
+        .map_err(|_| DecryptionError::ParamError("Invalid nonce length".to_string()))?;
     cipher
-        .decrypt(Nonce::from_slice(&key_nonce), master_key_cipher.as_ref())
+        .decrypt(&key_nonce, master_key_cipher.as_ref())
         .map_err(|_| DecryptionError::IncorrectPassword)
 }
 
@@ -161,11 +154,13 @@ pub fn decrypt_database(password: &str, vault: Vault) -> Result<String> {
     db_cipher.extend_from_slice(&Vec::from_hex(&params.tag)?);
 
     // Decrypt database with master key
-    let mut aes_context = Aes256Gcm::new(master_key.as_slice().into());
-    let db_nonce = Vec::from_hex(&params.nonce)?;
-    #[allow(deprecated)] // Allow from_slice until aes-gcm uses generic-array 1.x
+    let aes_context = Aes256Gcm::new_from_slice(&master_key)
+        .map_err(|e| eyre!("Invalid master key length: {}", e))?;
+    let db_nonce_bytes = Vec::from_hex(&params.nonce)?;
+    let db_nonce = Nonce::try_from(db_nonce_bytes.as_slice())
+        .map_err(|_| eyre!("Invalid database nonce length"))?;
     let db_contents = aes_context
-        .decrypt(Nonce::from_slice(&db_nonce), db_cipher.as_ref())
+        .decrypt(&db_nonce, db_cipher.as_ref())
         .map_err(|e| eyre!("Failed to decrypt database: {}", e))?;
 
     // Parse database as UTF-8 JSON
