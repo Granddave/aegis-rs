@@ -1,6 +1,7 @@
 [![ci](https://github.com/Granddave/aegis-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/Granddave/aegis-rs/actions)
 [![dependency status](https://deps.rs/repo/github/granddave/aegis-rs/status.svg)](https://deps.rs/repo/github/granddave/aegis-rs)
-[![Crates.io Version](https://img.shields.io/crates/v/aegis-rs)](https://crates.io/crates/aegis-rs)
+[![aegis-rs on crates.io](https://img.shields.io/crates/v/aegis-rs?label=aegis-rs)](https://crates.io/crates/aegis-rs)
+[![aegis-vault-utils on crates.io](https://img.shields.io/crates/v/aegis-vault-utils?label=aegis-vault-utils)](https://crates.io/crates/aegis-vault-utils)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
 # Aegis 2FA Authenticator CLI & Library
