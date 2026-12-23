@@ -1,2 +1,4 @@
 publish = false  # Let the release workflow in CI do the publishing
-allow-branch = ['master']
+allow-branch = ["master"]
+shared-version = true
+tag-name = "v{{version}}"

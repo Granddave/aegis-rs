@@ -86,9 +86,9 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.cross }}" == "true" ]]; then
-            cross build --release --locked --target ${{ matrix.target }}
+            cross build --release --locked --package aegis-rs --target ${{ matrix.target }}
           else
-            cargo build --release --locked --target ${{ matrix.target }}
+            cargo build --release --locked --package aegis-rs --target ${{ matrix.target }}
           fi
       - name: Package
         shell: bash
