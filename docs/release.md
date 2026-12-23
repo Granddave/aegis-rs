@@ -36,7 +36,3 @@ cargo install cargo-release
 5. Fill out the release notes
 6. Publish the release on GitHub, which triggers publishing both crates to crates.io
 7. Confirm that the crates.io publication workflow succeeds
-8. Update the `latest` tag:
-    - `git tag latest -f <newest-tag>` - Updates tag locally
-    - `git push origin :latest` - Removes tag on origin
-    - `git push origin latest` - Pushes updated tag to origin
