@@ -1,11 +1,16 @@
 [![ci](https://github.com/Granddave/aegis-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/Granddave/aegis-rs/actions)
 [![dependency status](https://deps.rs/repo/github/granddave/aegis-rs/status.svg)](https://deps.rs/repo/github/granddave/aegis-rs)
+[![Crates.io Version](https://img.shields.io/crates/v/aegis-rs)](https://crates.io/crates/aegis-rs)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
-# Aegis 2FA Authenticator CLI
+# Aegis 2FA Authenticator CLI & Library
 
-This is a CLI tool for generating OTP codes from a backup vault from the Android app [Aegis Authenticator](https://github.com/beemdevelopment/Aegis).
+This repository is a Rust workspace for decrypting backup vaults from the Android app [Aegis Authenticator](https://github.com/beemdevelopment/Aegis) and generating OTP codes.
 
+It contains two crates:
+
+- **`aegis-rs`** (`crates/aegis-rs`) - Interactive CLI tool for searching entries and generating OTP codes.
+- **`aegis-vault-utils`** (`crates/aegis-vault-utils`) - Standalone Rust library for vault decryption and OTP generation.
 
 ## Features
 
@@ -16,17 +21,16 @@ This is a CLI tool for generating OTP codes from a backup vault from the Android
 - Clipboard support 📋
 - JSON output to stdout 📜
 
-
-## Getting Started with Aegis-rs
+## Getting Started with Aegis-rs (CLI)
 
 ### Installation
 
 The easiest way to install Aegis-rs is by downloading a pre-compiled binary from the [latest release](https://github.com/Granddave/aegis-rs/releases).
 
-You can also download and compile yourself by using cargo-install:
+You can also download and compile yourself by using `cargo install`:
 
 ```sh
-$ cargo install --git https://github.com/Granddave/aegis-rs --tag latest
+cargo install aegis-rs
 ```
 
 ### Launching Aegis-rs with a Backup File
@@ -43,7 +47,6 @@ $ aegis-rs ~/Documents/aegis-backup-20230512-193110.json
 Aegis-rs will prompt you to enter the password, type the password then enter to unlock the vault.
 
 > For other ways to unlock the vault, check the Usage section.
-
 
 ### Searching for an Entry
 
@@ -68,7 +71,7 @@ Aegis-rs allows you to read the OTP directly in the terminal or paste it using t
 
 ## Usage
 
-The following table show all options and arguments available.
+The following table shows all options and arguments available.
 
 > You can check the options and arguments with `aegis-rs -h`.
 
@@ -86,14 +89,40 @@ The following table show all options and arguments available.
 | Print help | `-h`, `--help` | | |
 | Print version | `-V`, `--version` | | |
 
+## Library (`aegis-vault-utils`)
 
-## Project history
+Add the library crate to a Rust project:
 
-This project has been divided into a binary (this repo) and a [vault
-utility](https://github.com/Granddave/aegis-vault-utils) crate so that other
-projects can utilize the parsing and OTP generation functionalities as well.
+```sh
+cargo add aegis-vault-utils color-eyre
+```
 
+```rust,no_run
+use aegis_vault_utils::{
+    otp::generate_otp,
+    vault::{parse_vault, PasswordGetter},
+};
+use color_eyre::eyre::Result;
 
-# License
+struct Password;
+
+impl PasswordGetter for Password {
+    fn get_password(&self) -> Result<String> {
+        Ok("password".to_string())
+    }
+}
+
+fn main() -> Result<()> {
+    let contents = std::fs::read_to_string("aegis-backup.json")?;
+    let database = parse_vault(&contents, &Password)?;
+    let otp = generate_otp(&database.entries[0].info)?;
+    println!("{otp}");
+    Ok(())
+}
+```
+
+See the [API documentation on docs.rs](https://docs.rs/aegis-vault-utils) for more details.
+
+## License
 
 This project is licensed under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for details.
