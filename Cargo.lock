@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-rs"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "aegis-vault-utils",
  "arboard",
@@ -46,8 +46,6 @@ dependencies = [
 [[package]]
 name = "aegis-vault-utils"
 version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fccf2bfb40029c32c69bb99ab3fecfd9588f514023438127306c5d986323f2f"
 dependencies = [
  "aes-gcm",
  "base64",

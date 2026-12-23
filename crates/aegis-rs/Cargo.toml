@@ -1,0 +1,28 @@
+[package]
+name = "aegis-rs"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+description = "Aegis compatible OTP generator for the CLI"
+keywords = ["otp", "encryption", "2fa", "aegis", "cli"]
+categories = ["authentication", "command-line-utilities"]
+
+[dependencies]
+aegis-vault-utils.workspace = true
+arboard = "3"
+clap = { version = "4.6", features = ["derive", "cargo", "env"] }
+color-eyre.workspace = true
+console = "0.16"
+ctrlc = "3.5"
+dialoguer = { version = "0.12", features = ["fuzzy-select"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

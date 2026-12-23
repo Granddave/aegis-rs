@@ -1,14 +1,14 @@
-use clap::{crate_version, Args, Parser};
-use color_eyre::eyre::{eyre, Result};
+use clap::{Args, Parser, crate_version};
+use color_eyre::eyre::{Result, eyre};
 use console::{Key, Style, Term};
-use dialoguer::{theme::ColorfulTheme, FuzzySelect, Password};
+use dialoguer::{FuzzySelect, Password, theme::ColorfulTheme};
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 use std::{env, fs, path::PathBuf, process::exit, time::Duration};
 
 use aegis_vault_utils::{
-    otp::{calculate_remaining_time, generate_otp, Entry, EntryInfo},
-    vault::{parse_vault, PasswordGetter},
+    otp::{Entry, EntryInfo, calculate_remaining_time, generate_otp},
+    vault::{PasswordGetter, parse_vault},
 };
 
 mod terminal_state;
@@ -67,15 +67,15 @@ struct EntryFilter {
 
 impl EntryFilter {
     fn matches(&self, entry: &Entry) -> bool {
-        if let Some(issuer) = &self.issuer {
-            if !entry.issuer.to_lowercase().contains(&issuer.to_lowercase()) {
-                return false;
-            }
+        if let Some(issuer) = &self.issuer
+            && !entry.issuer.to_lowercase().contains(&issuer.to_lowercase())
+        {
+            return false;
         }
-        if let Some(name) = &self.name {
-            if !entry.name.to_lowercase().contains(&name.to_lowercase()) {
-                return false;
-            }
+        if let Some(name) = &self.name
+            && !entry.name.to_lowercase().contains(&name.to_lowercase())
+        {
+            return false;
         }
         true
     }
@@ -115,11 +115,11 @@ fn print_otp_every_second(entry_info: &EntryInfo, otp_group_size: usize) -> Resu
     thread::spawn(move || {
         let term = Term::stdout();
         loop {
-            if let Ok(key) = term.read_key() {
-                if key == Key::Escape {
-                    let _ = tx.send(());
-                    break;
-                }
+            if let Ok(key) = term.read_key()
+                && key == Key::Escape
+            {
+                let _ = tx.send(());
+                break;
             }
         }
     });
