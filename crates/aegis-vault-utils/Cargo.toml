@@ -1,0 +1,24 @@
+[package]
+name = "aegis-vault-utils"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Utility for interacting and generating OTP codes from the Android app Aegis Authenticator's backup vault"
+keywords = ["otp", "encryption", "2fa", "aegis"]
+categories = ["authentication", "cryptography", "parsing"]
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+color-eyre.workspace = true
+hex = "0.4"
+libreauth = "0.18"
+password-hash = "0.5"
+scrypt = "0.11"
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,0 @@
-[target.'cfg(all())']
-rustflags = [
-    "-Aclippy::needless_return",
-]
