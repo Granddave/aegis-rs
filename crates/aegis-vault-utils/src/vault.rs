@@ -336,6 +336,16 @@ impl Entry {
     ) -> std::result::Result<String, crate::error::OtpError> {
         self.info.generate_at(timestamp)
     }
+
+    /// Parse an `otpauth://` or `motp://` URI into a new [`Entry`].
+    pub fn from_otpauth_uri(uri: &str) -> std::result::Result<Self, crate::error::UriError> {
+        crate::uri::parse_otpauth_uri(uri)
+    }
+
+    /// Export this entry as an `otpauth://` (or `motp://`) URI.
+    pub fn to_otpauth_uri(&self) -> String {
+        crate::uri::format_otpauth_uri(self)
+    }
 }
 
 fn to_json_pretty_4<T: Serialize>(value: &T) -> Result<String> {
