@@ -15,10 +15,12 @@ base64 = "0.23"
 data-encoding = "2"
 getrandom = "0.4"
 hex = "0.4"
-libreauth = "0.18"
+hmac = "0.13"
+md-5 = "0.11"
 scrypt = "0.12"
 serde.workspace = true
 serde_json.workspace = true
+sha1 = "0.11"
 sha2 = "0.11"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
