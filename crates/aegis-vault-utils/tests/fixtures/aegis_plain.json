@@ -45,7 +45,8 @@
                     "digits": 8,
                     "period": 50
                 }
-            }, {
+            },
+            {
                 "type": "hotp",
                 "uuid": "0a8c0571-ff6f-4b02-aa4b-50553b4fb4fe",
                 "name": "James",
@@ -57,7 +58,8 @@
                     "digits": 6,
                     "counter": 1
                 }
-            }, {
+            },
+            {
                 "type": "hotp",
                 "uuid": "03e572f2-8ebd-44b0-a57e-e958af74815d",
                 "name": "Benjamin",
