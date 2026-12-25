@@ -422,7 +422,7 @@ impl MotpInfo {
         let counter = timestamp / period;
 
         let secret_hex = Zeroizing::new(hex::encode(self.secret.as_bytes()));
-        let to_digest = Zeroizing::new(format!("{counter}{}{}", &*secret_hex, self.pin));
+        let to_digest = Zeroizing::new(format!("{counter}{}{}", *secret_hex, self.pin));
 
         let digest_hex = match self.algo {
             HashAlgorithm::Md5 => hex::encode(Md5::digest(to_digest.as_bytes())),
