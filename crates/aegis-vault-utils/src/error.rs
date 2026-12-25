@@ -39,6 +39,10 @@ pub enum Error {
     #[error(transparent)]
     Otp(#[from] OtpError),
 
+    /// An `otpauth://` or `motp://` URI could not be parsed.
+    #[error(transparent)]
+    Uri(#[from] UriError),
+
     /// JSON deserialization or serialization failed.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
@@ -146,4 +150,51 @@ pub enum OtpError {
     /// A required PIN was missing for an mOTP or Yandex entry.
     #[error("PIN is required for this OTP type")]
     MissingPin,
+}
+
+/// Errors arising from parsing `otpauth://` or `motp://` URIs.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum UriError {
+    /// The URI is syntactically malformed (e.g. missing `://`).
+    #[error("malformed OTP URI: {0}")]
+    Malformed(String),
+
+    /// The URI scheme is neither `otpauth` nor `motp`.
+    #[error("unsupported URI scheme: {0} (expected `otpauth` or `motp`)")]
+    UnsupportedScheme(String),
+
+    /// The OTP type host component is missing or unsupported.
+    #[error("unsupported OTP URI type: {0}")]
+    UnsupportedType(String),
+
+    /// A required query parameter (such as `secret` or `counter`) is missing.
+    #[error("missing required URI parameter: `{0}`")]
+    MissingParameter(&'static str),
+
+    /// A numeric query parameter (`digits`, `period`, or `counter`) could not be parsed.
+    #[error("invalid integer for URI parameter `{param}`: {value}")]
+    InvalidInteger {
+        /// Parameter name.
+        param: &'static str,
+        /// Raw parameter value.
+        value: String,
+    },
+
+    /// A percent-encoded sequence or UTF-8 value in the URI was invalid.
+    #[error("invalid percent-encoding in URI: {0}")]
+    InvalidEncoding(String),
+
+    /// A hex-encoded mOTP secret or Base32-encoded Yandex PIN could not be decoded.
+    #[error("invalid URI parameter `{param}`: {reason}")]
+    InvalidParameter {
+        /// Parameter name.
+        param: &'static str,
+        /// Reason decoding failed.
+        reason: String,
+    },
+
+    /// Underlying OTP validation error (e.g. empty secret, invalid digits/period/algorithm).
+    #[error(transparent)]
+    Otp(#[from] OtpError),
 }

@@ -46,9 +46,10 @@
 pub mod error;
 pub mod otp;
 pub mod secret;
+pub mod uri;
 pub mod vault;
 
-pub use error::{CryptoError, Error, OtpError, Result};
+pub use error::{CryptoError, Error, OtpError, Result, UriError};
 pub use otp::{EntryInfo, HashAlgorithm, HotpInfo, MotpInfo, SteamInfo, TotpInfo, YandexInfo};
 pub use secret::Secret;
 pub use vault::{
