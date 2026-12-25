@@ -1,3 +1,5 @@
+#![warn(missing_docs)]
+
 //! Rust library for reading, writing, encrypting, decrypting, and generating OTP codes from
 //! [Aegis Authenticator](https://github.com/beemdevelopment/Aegis) backup vaults.
 //!
