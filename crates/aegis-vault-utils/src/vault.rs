@@ -35,13 +35,13 @@ pub enum VaultFile {
 impl VaultFile {
     /// Parse an Aegis vault from a UTF-8 JSON string.
     pub fn from_json(json: &str) -> Result<Self> {
-        let raw: raw::RawVaultFile = serde_json::from_str(json)?;
+        let raw: raw::RawVaultFileIn = serde_json::from_str(json)?;
         Self::try_from(raw)
     }
 
     /// Parse an Aegis vault from UTF-8 JSON bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let raw: raw::RawVaultFile = serde_json::from_slice(bytes)?;
+        let raw: raw::RawVaultFileIn = serde_json::from_slice(bytes)?;
         Self::try_from(raw)
     }
 
@@ -52,13 +52,13 @@ impl VaultFile {
 
     /// Serialize this vault to compact JSON (always writing vault v1 / database v3 format).
     pub fn to_json(&self) -> Result<String> {
-        let raw = raw::RawVaultFile::from(self);
+        let raw = raw::RawVaultFileOut::from(self);
         Ok(serde_json::to_string(&raw)?)
     }
 
     /// Serialize this vault to pretty-printed JSON with 4-space indentation (matching Aegis).
     pub fn to_json_pretty(&self) -> Result<String> {
-        let raw = raw::RawVaultFile::from(self);
+        let raw = raw::RawVaultFileOut::from(self);
         to_json_pretty_4(&raw)
     }
 }
