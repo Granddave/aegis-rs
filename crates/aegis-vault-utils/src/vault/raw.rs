@@ -18,11 +18,18 @@ use crate::vault::{
     DATABASE_VERSION, Database, EncryptedVault, Entry, Group, VAULT_VERSION, VaultFile,
 };
 
-#[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct RawVaultFile {
+#[derive(Debug, Deserialize)]
+pub(crate) struct RawVaultFileIn {
     pub version: u32,
     pub header: RawHeader,
-    pub db: RawVaultDb,
+    pub db: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct RawVaultFileOut {
+    pub version: u32,
+    pub header: RawHeader,
+    pub db: RawVaultDbOut,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -59,9 +66,9 @@ pub(crate) struct RawSlot {
     pub is_backup: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
-pub(crate) enum RawVaultDb {
+pub(crate) enum RawVaultDbOut {
     Plain(RawDatabase),
     Encrypted(String),
 }
@@ -491,20 +498,34 @@ impl From<&Database> for RawDatabase {
     }
 }
 
-impl TryFrom<RawVaultFile> for VaultFile {
+impl TryFrom<RawVaultFileIn> for VaultFile {
     type Error = Error;
 
-    fn try_from(raw: RawVaultFile) -> Result<Self> {
+    fn try_from(raw: RawVaultFileIn) -> Result<Self> {
         if raw.version != VAULT_VERSION {
             return Err(Error::UnsupportedVaultVersion(raw.version));
         }
 
-        match (raw.header.slots, raw.header.params, raw.db) {
-            (None, None, RawVaultDb::Plain(raw_db)) => {
+        match (raw.header.slots, raw.header.params) {
+            (None, None) => {
+                if !raw.db.is_object() {
+                    return Err(Error::InvalidHeader(
+                        "empty header requires a plaintext `db` JSON object".to_string(),
+                    ));
+                }
+                let raw_db: RawDatabase = serde_json::from_value(raw.db)?;
                 let db = Database::try_from(raw_db)?;
                 Ok(VaultFile::Plain(db))
             }
-            (Some(raw_slots), Some(raw_params), RawVaultDb::Encrypted(encrypted_db)) => {
+            (Some(raw_slots), Some(raw_params)) => {
+                let encrypted_db = match raw.db {
+                    serde_json::Value::String(s) => s,
+                    _ => {
+                        return Err(Error::InvalidHeader(
+                            "encrypted header requires a Base64-encoded `db` string".to_string(),
+                        ));
+                    }
+                };
                 let slots = raw_slots
                     .into_iter()
                     .map(Slot::try_from)
@@ -515,12 +536,6 @@ impl TryFrom<RawVaultFile> for VaultFile {
                     encrypted_db,
                 }))
             }
-            (None, None, RawVaultDb::Encrypted(_)) => Err(Error::InvalidHeader(
-                "empty header cannot be paired with an encrypted `db` string".to_string(),
-            )),
-            (Some(_), Some(_), RawVaultDb::Plain(_)) => Err(Error::InvalidHeader(
-                "encrypted header cannot be paired with a plaintext `db` object".to_string(),
-            )),
             _ => Err(Error::InvalidHeader(
                 "`slots` and `params` must either both be null or both be present".to_string(),
             )),
@@ -528,7 +543,7 @@ impl TryFrom<RawVaultFile> for VaultFile {
     }
 }
 
-impl From<&VaultFile> for RawVaultFile {
+impl From<&VaultFile> for RawVaultFileOut {
     fn from(vault: &VaultFile) -> Self {
         match vault {
             VaultFile::Plain(db) => Self {
@@ -537,7 +552,7 @@ impl From<&VaultFile> for RawVaultFile {
                     slots: None,
                     params: None,
                 },
-                db: RawVaultDb::Plain(db.into()),
+                db: RawVaultDbOut::Plain(db.into()),
             },
             VaultFile::Encrypted(enc) => Self {
                 version: VAULT_VERSION,
@@ -545,7 +560,7 @@ impl From<&VaultFile> for RawVaultFile {
                     slots: Some(enc.header.slots.iter().map(RawSlot::from).collect()),
                     params: Some((&enc.header.params).into()),
                 },
-                db: RawVaultDb::Encrypted(enc.encrypted_db.clone()),
+                db: RawVaultDbOut::Encrypted(enc.encrypted_db.clone()),
             },
         }
     }

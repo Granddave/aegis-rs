@@ -440,6 +440,19 @@ fn error_cases_return_typed_errors() {
         Error::Crypto(CryptoError::InvalidScryptParams { n: 3000, .. })
     ));
 
+    // Malformed plaintext db reports specific field error instead of untagged enum error
+    let err = VaultFile::from_json(
+        r#"{"version": 1, "header": {"slots": null, "params": null}, "db": {"version": 3}}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Json(_)));
+    let msg = err.to_string();
+    assert!(
+        msg.contains("entries"),
+        "expected field-level error, got: {msg}"
+    );
+    assert!(!msg.contains("untagged"), "got vague untagged error: {msg}");
+
     // Tampered encrypted database payload returns CryptoError::DecryptionFailed
     let enc = Database::new()
         .encrypt_with_scrypt_params("pass", 1024, 8, 1)
