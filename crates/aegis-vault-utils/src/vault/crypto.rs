@@ -201,12 +201,166 @@ fn try_unwrap_master_key(password: &str, slots: &[Slot]) -> Result<Zeroizing<[u8
     Err(Error::WrongPassword)
 }
 
-/// Decrypt an encrypted Aegis database payload into its UTF-8 JSON string.
-pub(crate) fn decrypt_database_json(
+/// Unwrapped vault master key paired with the vault's key slots.
+///
+/// Returned by [`crate::EncryptedVault::decrypt_with_credentials`], allowing a modified
+/// [`crate::Database`] to be re-encrypted with the **same master key and existing slots**
+/// (preserving Android biometric slots and backup password slots), or to add new password
+/// slots without re-keying.
+///
+/// The master key is automatically zeroized on drop and redacted in [`std::fmt::Debug`].
+#[derive(Clone)]
+pub struct VaultCredentials {
+    master_key: Zeroizing<[u8; KEY_LEN]>,
+    slots: Vec<Slot>,
+}
+
+impl std::fmt::Debug for VaultCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultCredentials")
+            .field("master_key", &"[REDACTED]")
+            .field("slots", &self.slots)
+            .finish()
+    }
+}
+
+impl VaultCredentials {
+    /// Return the key slots associated with these credentials.
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+
+    /// Return a mutable reference to the key slots (e.g. to remove a slot).
+    pub fn slots_mut(&mut self) -> &mut Vec<Slot> {
+        &mut self.slots
+    }
+
+    /// Wrap the master key into a new password slot using Aegis's default `scrypt` parameters
+    /// (`N = 32768`, `r = 8`, `p = 1`) and append it to [`Self::slots`].
+    pub fn add_password_slot(&mut self, password: &str, is_backup: bool) -> Result<()> {
+        self.add_password_slot_with_scrypt_params(
+            password,
+            is_backup,
+            DEFAULT_SCRYPT_N,
+            DEFAULT_SCRYPT_R,
+            DEFAULT_SCRYPT_P,
+        )
+    }
+
+    /// Wrap the master key into a new password slot using custom `scrypt` parameters
+    /// and append it to [`Self::slots`].
+    pub fn add_password_slot_with_scrypt_params(
+        &mut self,
+        password: &str,
+        is_backup: bool,
+        scrypt_n: u32,
+        scrypt_r: u32,
+        scrypt_p: u32,
+    ) -> Result<()> {
+        let slot = create_password_slot(
+            &self.master_key,
+            password,
+            is_backup,
+            scrypt_n,
+            scrypt_r,
+            scrypt_p,
+        )?;
+        self.slots.push(slot);
+        Ok(())
+    }
+
+    /// Re-encrypt a [`crate::Database`] using these credentials (same master key and slots,
+    /// with a freshly generated 96-bit AES-GCM nonce).
+    pub fn encrypt(&self, db: &crate::vault::Database) -> Result<crate::vault::EncryptedVault> {
+        let db_json = db.to_json_pretty()?;
+        let (params, encrypted_db) = encrypt_payload_with_key(&self.master_key, &db_json)?;
+        Ok(crate::vault::EncryptedVault {
+            header: Header {
+                slots: self.slots.clone(),
+                params,
+            },
+            encrypted_db,
+        })
+    }
+}
+
+fn create_password_slot(
+    master_key: &[u8; KEY_LEN],
+    password: &str,
+    is_backup: bool,
+    scrypt_n: u32,
+    scrypt_r: u32,
+    scrypt_p: u32,
+) -> Result<Slot> {
+    let _ = scrypt_log_n(scrypt_n, scrypt_r, scrypt_p)?;
+
+    let mut salt = vec![0u8; SALT_LEN];
+    fill_random(&mut salt)?;
+
+    let scrypt_params = ScryptParams {
+        n: scrypt_n,
+        r: scrypt_r,
+        p: scrypt_p,
+        salt,
+    };
+    let derived_key = derive_key(password.as_bytes(), &scrypt_params)?;
+
+    let mut key_nonce_bytes = [0u8; NONCE_LEN];
+    fill_random(&mut key_nonce_bytes)?;
+    let key_cipher = Aes256Gcm::new((&*derived_key).into());
+    let wrapped = key_cipher
+        .encrypt(&Nonce::from(key_nonce_bytes), master_key.as_slice())
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    let (wrapped_key, key_tag_slice) = wrapped.split_at(wrapped.len() - TAG_LEN);
+    let key_tag: [u8; TAG_LEN] = key_tag_slice
+        .try_into()
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    Ok(Slot::Password(PasswordSlot {
+        uuid: Uuid::new_v4(),
+        key: wrapped_key.to_vec(),
+        key_params: KeyParams {
+            nonce: key_nonce_bytes,
+            tag: key_tag,
+        },
+        scrypt: scrypt_params,
+        repaired: true,
+        is_backup,
+    }))
+}
+
+fn encrypt_payload_with_key(
+    master_key: &[u8; KEY_LEN],
+    db_json: &str,
+) -> Result<(KeyParams, String)> {
+    let mut db_nonce_bytes = [0u8; NONCE_LEN];
+    fill_random(&mut db_nonce_bytes)?;
+    let db_cipher = Aes256Gcm::new(master_key.into());
+    let encrypted = db_cipher
+        .encrypt(&Nonce::from(db_nonce_bytes), db_json.as_bytes())
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    let (db_ciphertext, db_tag_slice) = encrypted.split_at(encrypted.len() - TAG_LEN);
+    let db_tag: [u8; TAG_LEN] = db_tag_slice
+        .try_into()
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    Ok((
+        KeyParams {
+            nonce: db_nonce_bytes,
+            tag: db_tag,
+        },
+        general_purpose::STANDARD.encode(db_ciphertext),
+    ))
+}
+
+/// Decrypt an encrypted Aegis database payload into its UTF-8 JSON string and credentials.
+pub(crate) fn decrypt_database_with_credentials(
     password: &str,
     header: &Header,
     encrypted_db_b64: &str,
-) -> Result<Zeroizing<String>> {
+) -> Result<(Zeroizing<String>, VaultCredentials)> {
     let master_key = try_unwrap_master_key(password, &header.slots)?;
 
     let mut db_cipher = general_purpose::STANDARD
@@ -223,7 +377,11 @@ pub(crate) fn decrypt_database_json(
     );
 
     let json = String::from_utf8(plaintext.to_vec()).map_err(CryptoError::InvalidUtf8)?;
-    Ok(Zeroizing::new(json))
+    let creds = VaultCredentials {
+        master_key,
+        slots: header.slots.clone(),
+    };
+    Ok((Zeroizing::new(json), creds))
 }
 
 /// Encrypt a database JSON string with a password using the supplied `scrypt` parameters.
@@ -234,69 +392,15 @@ pub(crate) fn encrypt_database_json(
     scrypt_r: u32,
     scrypt_p: u32,
 ) -> Result<(Header, String)> {
-    // Validate scrypt parameters before generating random bytes.
-    let _ = scrypt_log_n(scrypt_n, scrypt_r, scrypt_p)?;
-
     let mut master_key = Zeroizing::new([0u8; KEY_LEN]);
     fill_random(master_key.as_mut())?;
 
-    let mut salt = vec![0u8; SALT_LEN];
-    fill_random(&mut salt)?;
-
-    let scrypt_params = ScryptParams {
-        n: scrypt_n,
-        r: scrypt_r,
-        p: scrypt_p,
-        salt,
-    };
-    let derived_key = derive_key(password.as_bytes(), &scrypt_params)?;
-
-    // Wrap the master key with the derived key.
-    let mut key_nonce_bytes = [0u8; NONCE_LEN];
-    fill_random(&mut key_nonce_bytes)?;
-    let key_cipher = Aes256Gcm::new((&*derived_key).into());
-    let wrapped = key_cipher
-        .encrypt(&Nonce::from(key_nonce_bytes), master_key.as_slice())
-        .map_err(|_| CryptoError::EncryptionFailed)?;
-
-    let (wrapped_key, key_tag_slice) = wrapped.split_at(wrapped.len() - TAG_LEN);
-    let key_tag: [u8; TAG_LEN] = key_tag_slice
-        .try_into()
-        .map_err(|_| CryptoError::EncryptionFailed)?;
-
-    let slot = Slot::Password(PasswordSlot {
-        uuid: Uuid::new_v4(),
-        key: wrapped_key.to_vec(),
-        key_params: KeyParams {
-            nonce: key_nonce_bytes,
-            tag: key_tag,
-        },
-        scrypt: scrypt_params,
-        repaired: true,
-        is_backup: false,
-    });
-
-    // Encrypt the database JSON with the master key.
-    let mut db_nonce_bytes = [0u8; NONCE_LEN];
-    fill_random(&mut db_nonce_bytes)?;
-    let db_cipher = Aes256Gcm::new((&*master_key).into());
-    let encrypted = db_cipher
-        .encrypt(&Nonce::from(db_nonce_bytes), db_json.as_bytes())
-        .map_err(|_| CryptoError::EncryptionFailed)?;
-
-    let (db_ciphertext, db_tag_slice) = encrypted.split_at(encrypted.len() - TAG_LEN);
-    let db_tag: [u8; TAG_LEN] = db_tag_slice
-        .try_into()
-        .map_err(|_| CryptoError::EncryptionFailed)?;
+    let slot = create_password_slot(&master_key, password, false, scrypt_n, scrypt_r, scrypt_p)?;
+    let (params, encrypted_b64) = encrypt_payload_with_key(&master_key, db_json)?;
 
     let header = Header {
         slots: vec![slot],
-        params: KeyParams {
-            nonce: db_nonce_bytes,
-            tag: db_tag,
-        },
+        params,
     };
-    let encrypted_b64 = general_purpose::STANDARD.encode(db_ciphertext);
-
     Ok((header, encrypted_b64))
 }

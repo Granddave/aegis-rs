@@ -13,7 +13,7 @@ use crate::otp::EntryInfo;
 
 pub use crypto::{
     DEFAULT_SCRYPT_N, DEFAULT_SCRYPT_P, DEFAULT_SCRYPT_R, Header, KeyParams, PasswordSlot,
-    ScryptParams, Slot,
+    ScryptParams, Slot, VaultCredentials,
 };
 pub use icon::{EntryIcon, IconType};
 
@@ -86,8 +86,17 @@ impl EncryptedVault {
     /// Returns [`crate::Error::WrongPassword`] if none of the password slots authenticate,
     /// or [`crate::Error::NoPasswordSlots`] if the header has no password slots.
     pub fn decrypt(&self, password: &str) -> Result<Database> {
-        let json = crypto::decrypt_database_json(password, &self.header, &self.encrypted_db)?;
-        Database::from_json(&json)
+        let (db, _creds) = self.decrypt_with_credentials(password)?;
+        Ok(db)
+    }
+
+    /// Decrypt this vault and also return its unwrapped [`VaultCredentials`] (master key + slots)
+    /// so modifications can be re-encrypted without replacing existing slots.
+    pub fn decrypt_with_credentials(&self, password: &str) -> Result<(Database, VaultCredentials)> {
+        let (json, creds) =
+            crypto::decrypt_database_with_credentials(password, &self.header, &self.encrypted_db)?;
+        let db = Database::from_json(&json)?;
+        Ok((db, creds))
     }
 
     /// Return a copy of this encrypted vault suitable for exporting, matching upstream Aegis:

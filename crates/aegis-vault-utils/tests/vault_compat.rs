@@ -574,3 +574,64 @@ fn encrypted_vault_exportable_strips_biometric_and_regular_when_backup_exists() 
     assert_eq!(exp2.header().slots.len(), 1);
     assert!(matches!(&exp2.header().slots[0], Slot::Password(ps) if ps.is_backup));
 }
+
+#[test]
+fn credentials_preserve_slots_on_reencrypt_and_support_backup_slot() {
+    let db = Database::new();
+    let base = db
+        .encrypt_with_scrypt_params("main-pass", 1024, 8, 1)
+        .unwrap();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&base.into_vault_file().to_json().unwrap()).unwrap();
+
+    // Attach a biometric slot alongside the password slot
+    let regular_slot = raw["header"]["slots"][0].clone();
+    let bio_slot = serde_json::json!({
+        "type": 2,
+        "key": "aa".repeat(32),
+        "key_params": { "nonce": "11".repeat(12), "tag": "22".repeat(16) }
+    });
+    raw["header"]["slots"] = serde_json::Value::Array(vec![bio_slot, regular_slot]);
+
+    let VaultFile::Encrypted(enc) = VaultFile::from_json(&raw.to_string()).unwrap() else {
+        panic!("expected encrypted");
+    };
+    let original_nonce = enc.header().params.nonce;
+
+    // Decrypt with credentials, mutate DB, add a backup password slot, and re-encrypt
+    let (mut decrypted, mut creds) = enc.decrypt_with_credentials("main-pass").unwrap();
+    assert!(format!("{creds:?}").contains("[REDACTED]"));
+
+    decrypted.add_entry(Entry::new(
+        "alice",
+        "GitHub",
+        EntryInfo::Totp(
+            TotpInfo::new(
+                Secret::from_base32("4SJHB4GSD43FZBAI7C2HLRJGPQ").unwrap(),
+                HashAlgorithm::Sha1,
+                6,
+                30,
+            )
+            .unwrap(),
+        ),
+    ));
+    creds
+        .add_password_slot_with_scrypt_params("backup-pass", true, 1024, 8, 1)
+        .unwrap();
+
+    let reencrypted = creds.encrypt(&decrypted).unwrap();
+    // Fresh GCM nonce generated, all 3 slots preserved (biometric + regular + backup)
+    assert_ne!(reencrypted.header().params.nonce, original_nonce);
+    assert_eq!(reencrypted.header().slots.len(), 3);
+    assert_eq!(reencrypted.decrypt("main-pass").unwrap(), decrypted);
+    assert_eq!(reencrypted.decrypt("backup-pass").unwrap(), decrypted);
+
+    // Exportable copy keeps only the backup slot and still decrypts with backup-pass
+    let exported = reencrypted.exportable();
+    assert_eq!(exported.header().slots.len(), 1);
+    assert_eq!(exported.decrypt("backup-pass").unwrap(), decrypted);
+    assert!(matches!(
+        exported.decrypt("main-pass"),
+        Err(Error::WrongPassword)
+    ));
+}

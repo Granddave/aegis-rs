@@ -56,5 +56,5 @@ pub use otp::{EntryInfo, HashAlgorithm, HotpInfo, MotpInfo, SteamInfo, TotpInfo,
 pub use secret::Secret;
 pub use vault::{
     DATABASE_VERSION, Database, EncryptedVault, Entry, EntryIcon, Group, Header, IconType,
-    KeyParams, PasswordSlot, ScryptParams, Slot, VAULT_VERSION, VaultFile,
+    KeyParams, PasswordSlot, ScryptParams, Slot, VAULT_VERSION, VaultCredentials, VaultFile,
 };
