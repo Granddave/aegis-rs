@@ -430,4 +430,54 @@ fn error_cases_return_typed_errors() {
     )
     .unwrap_err();
     assert!(matches!(err, Error::Otp(OtpError::InvalidBase32(_))));
+
+    // Invalid scrypt N (not a power of two)
+    let err = Database::new()
+        .encrypt_with_scrypt_params("pass", 3000, 8, 1)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        Error::Crypto(CryptoError::InvalidScryptParams { n: 3000, .. })
+    ));
+
+    // Tampered encrypted database payload returns CryptoError::DecryptionFailed
+    let enc = Database::new()
+        .encrypt_with_scrypt_params("pass", 1024, 8, 1)
+        .unwrap();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&enc.into_vault_file().to_json().unwrap()).unwrap();
+    raw["header"]["params"]["tag"] = serde_json::Value::String("00".repeat(16));
+    let VaultFile::Encrypted(tampered) = VaultFile::from_json(&raw.to_string()).unwrap() else {
+        panic!("expected encrypted vault");
+    };
+    assert!(matches!(
+        tampered.decrypt("pass"),
+        Err(Error::Crypto(CryptoError::DecryptionFailed))
+    ));
+}
+
+#[test]
+fn serialized_v3_json_omits_icon_metadata_when_icon_is_null() {
+    let mut db = Database::new();
+    db.entries.push(Entry::new(
+        "user",
+        "Service",
+        EntryInfo::Totp(
+            TotpInfo::new(
+                Secret::from_base32("4SJHB4GSD43FZBAI7C2HLRJGPQ").unwrap(),
+                HashAlgorithm::Sha1,
+                6,
+                30,
+            )
+            .unwrap(),
+        ),
+    ));
+    let json = VaultFile::Plain(db).to_json().unwrap();
+    let val: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(val["version"], 1);
+    assert_eq!(val["db"]["version"], 3);
+    let entry_obj = val["db"]["entries"][0].as_object().unwrap();
+    assert_eq!(entry_obj.get("icon"), Some(&serde_json::Value::Null));
+    assert!(!entry_obj.contains_key("icon_mime"));
+    assert!(!entry_obj.contains_key("icon_hash"));
 }
