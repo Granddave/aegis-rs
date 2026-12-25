@@ -105,7 +105,7 @@ cargo add aegis-vault-utils
 ```
 
 ```rust,no_run
-use aegis_vault_utils::{VaultFile, otp::generate_otp};
+use aegis_vault_utils::VaultFile;
 
 fn main() -> aegis_vault_utils::Result<()> {
     let contents = std::fs::read_to_string("aegis-backup.json").unwrap();
@@ -113,7 +113,7 @@ fn main() -> aegis_vault_utils::Result<()> {
         VaultFile::Plain(db) => db,
         VaultFile::Encrypted(enc) => enc.decrypt("password")?,
     };
-    let otp = generate_otp(&database.entries[0].info)?;
+    let otp = database.entries[0].generate_otp()?;
     println!("{otp}");
     Ok(())
 }

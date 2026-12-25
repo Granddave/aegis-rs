@@ -6,10 +6,7 @@ use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 use std::{fs, path::PathBuf, process::exit, time::Duration};
 
-use aegis_vault_utils::{
-    Entry, EntryInfo, VaultFile,
-    otp::{calculate_remaining_time, generate_otp},
-};
+use aegis_vault_utils::{Entry, EntryInfo, VaultFile};
 
 mod terminal_state;
 use terminal_state::TerminalState;
@@ -102,7 +99,8 @@ struct CalculatedOtp {
     issuer: String,
     name: String,
     otp: String,
-    remaining_time: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remaining_time: Option<u64>,
 }
 
 fn print_otp_every_second(entry_info: &EntryInfo, otp_group_size: usize) -> Result<()> {
@@ -138,9 +136,11 @@ fn print_otp_every_second(entry_info: &EntryInfo, otp_group_size: usize) -> Resu
             Err(TryRecvError::Empty) => {}
         }
 
-        let remaining_time = calculate_remaining_time(entry_info)?;
+        let remaining_time = entry_info
+            .remaining_time()
+            .ok_or_else(|| eyre!("Entry does not have a time-based period"))?;
         if last_remaining_time < remaining_time {
-            otp_code = generate_otp(entry_info)?;
+            otp_code = entry_info.generate()?;
             if let Some(clipboard) = clipboard.as_mut() {
                 clipboard.set_text(otp_code.clone())?;
             }
@@ -186,8 +186,8 @@ fn entries_to_json(entries: &[Entry]) -> Result<()> {
             Ok(CalculatedOtp {
                 issuer: entry.issuer.clone(),
                 name: entry.name.clone(),
-                otp: generate_otp(&entry.info)?,
-                remaining_time: calculate_remaining_time(&entry.info)?,
+                otp: entry.generate_otp()?,
+                remaining_time: entry.info.remaining_time(),
             })
         })
         .collect::<Result<Vec<CalculatedOtp>>>()?;
@@ -293,8 +293,8 @@ fn main() -> Result<()> {
     let entries = db
         .entries
         .into_iter()
-        // Only TOTP entries are supported at the moment remove this filter later
-        .filter(|e| matches!(e.info, EntryInfo::Totp(_)))
+        // Interactive live countdown currently applies to time-based OTP entries; --json supports all types
+        .filter(|e| args.json || e.info.period().is_some())
         .filter(|e| args.entry_filter.matches(e))
         .collect::<Vec<Entry>>();
 
