@@ -4,11 +4,11 @@ use console::{Key, Style, Term};
 use dialoguer::{FuzzySelect, Password, theme::ColorfulTheme};
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
-use std::{env, fs, path::PathBuf, process::exit, time::Duration};
+use std::{fs, path::PathBuf, process::exit, time::Duration};
 
 use aegis_vault_utils::{
-    otp::{Entry, EntryInfo, calculate_remaining_time, generate_otp},
-    vault::{PasswordGetter, parse_vault},
+    Entry, EntryInfo, VaultFile,
+    otp::{calculate_remaining_time, generate_otp},
 };
 
 mod terminal_state;
@@ -57,6 +57,22 @@ struct PasswordInput {
     password: Option<String>,
 }
 
+impl PasswordInput {
+    fn get_password(&self) -> Result<String> {
+        match (&self.password, &self.password_file) {
+            (Some(password), None) => Ok(password.clone()),
+            (None, Some(password_file)) => {
+                let password = fs::read_to_string(password_file)?;
+                Ok(password.trim().to_string())
+            }
+            _ => Password::with_theme(&ColorfulTheme::default())
+                .with_prompt("Insert Aegis Password")
+                .interact()
+                .map_err(|e| eyre!("Failed to get password: {}", e)),
+        }
+    }
+}
+
 #[derive(Args)]
 struct EntryFilter {
     #[clap(long, help = "Filter by entry issuer")]
@@ -86,23 +102,7 @@ struct CalculatedOtp {
     issuer: String,
     name: String,
     otp: String,
-    remaining_time: i32,
-}
-
-impl PasswordGetter for PasswordInput {
-    fn get_password(&self) -> Result<String> {
-        match (&self.password, &self.password_file) {
-            (Some(password), None) => Ok(password.clone()),
-            (None, Some(password_file)) => {
-                let password = fs::read_to_string(password_file)?;
-                Ok(password.trim().to_string())
-            }
-            _ => Password::with_theme(&ColorfulTheme::default())
-                .with_prompt("Insert Aegis Password")
-                .interact()
-                .map_err(|e| eyre!("Failed to get password: {}", e)),
-        }
-    }
+    remaining_time: u64,
 }
 
 fn print_otp_every_second(entry_info: &EntryInfo, otp_group_size: usize) -> Result<()> {
@@ -264,19 +264,39 @@ fn main() -> Result<()> {
             exit(1);
         }
     };
-    let entries = match parse_vault(&file_contents, &args.password_input) {
-        Ok(db) => db
-            .entries
-            .into_iter()
-            // Only TOTP entries are supported at the moment remove this filter later
-            .filter(|e| matches!(e.info, EntryInfo::Totp(_)))
-            .filter(|e| args.entry_filter.matches(e))
-            .collect::<Vec<Entry>>(),
+    let vault = match VaultFile::from_json(&file_contents) {
+        Ok(v) => v,
         Err(e) => {
-            eprintln!("Failed to open vault: {}", e);
+            eprintln!("Failed to parse vault: {}", e);
             exit(1);
         }
     };
+    let db = match vault {
+        VaultFile::Plain(db) => db,
+        VaultFile::Encrypted(enc) => {
+            let password = match args.password_input.get_password() {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("Failed to read password: {}", e);
+                    exit(1);
+                }
+            };
+            match enc.decrypt(&password) {
+                Ok(db) => db,
+                Err(e) => {
+                    eprintln!("Failed to decrypt vault: {}", e);
+                    exit(1);
+                }
+            }
+        }
+    };
+    let entries = db
+        .entries
+        .into_iter()
+        // Only TOTP entries are supported at the moment remove this filter later
+        .filter(|e| matches!(e.info, EntryInfo::Totp(_)))
+        .filter(|e| args.entry_filter.matches(e))
+        .collect::<Vec<Entry>>();
 
     if entries.is_empty() {
         println!("Found no matching entries based on filters and supported vault entries");

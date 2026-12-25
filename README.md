@@ -101,27 +101,18 @@ The following table shows all options and arguments available.
 Add the library crate to a Rust project:
 
 ```sh
-cargo add aegis-vault-utils color-eyre
+cargo add aegis-vault-utils
 ```
 
 ```rust,no_run
-use aegis_vault_utils::{
-    otp::generate_otp,
-    vault::{parse_vault, PasswordGetter},
-};
-use color_eyre::eyre::Result;
+use aegis_vault_utils::{VaultFile, otp::generate_otp};
 
-struct Password;
-
-impl PasswordGetter for Password {
-    fn get_password(&self) -> Result<String> {
-        Ok("password".to_string())
-    }
-}
-
-fn main() -> Result<()> {
-    let contents = std::fs::read_to_string("aegis-backup.json")?;
-    let database = parse_vault(&contents, &Password)?;
+fn main() -> aegis_vault_utils::Result<()> {
+    let contents = std::fs::read_to_string("aegis-backup.json").unwrap();
+    let database = match VaultFile::from_json(&contents)? {
+        VaultFile::Plain(db) => db,
+        VaultFile::Encrypted(enc) => enc.decrypt("password")?,
+    };
     let otp = generate_otp(&database.entries[0].info)?;
     println!("{otp}");
     Ok(())
