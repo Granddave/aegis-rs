@@ -90,6 +90,39 @@ impl EncryptedVault {
         Database::from_json(&json)
     }
 
+    /// Return a copy of this encrypted vault suitable for exporting, matching upstream Aegis:
+    ///
+    /// - Strips all biometric slots.
+    /// - If at least one backup password slot (`is_backup == true`) is present, strips all
+    ///   regular password slots (`is_backup == false`).
+    pub fn exportable(&self) -> Self {
+        let has_backup = self
+            .header
+            .slots
+            .iter()
+            .any(|s| matches!(s, Slot::Password(ps) if ps.is_backup));
+
+        let slots = self
+            .header
+            .slots
+            .iter()
+            .filter(|s| match s {
+                Slot::Biometric { .. } => false,
+                Slot::Password(ps) if has_backup && !ps.is_backup => false,
+                _ => true,
+            })
+            .cloned()
+            .collect();
+
+        Self {
+            header: Header {
+                slots,
+                params: self.header.params.clone(),
+            },
+            encrypted_db: self.encrypted_db.clone(),
+        }
+    }
+
     /// Wrap this encrypted vault in a [`VaultFile::Encrypted`] for serialization.
     pub fn into_vault_file(self) -> VaultFile {
         VaultFile::Encrypted(self)
@@ -174,9 +207,65 @@ impl Database {
         })
     }
 
+    /// Add an entry to the database, replacing any existing entry with the same UUID.
+    pub fn add_entry(&mut self, entry: Entry) {
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.uuid == entry.uuid) {
+            *existing = entry;
+        } else {
+            self.entries.push(entry);
+        }
+    }
+
+    /// Remove an entry by its UUID, returning it if found.
+    pub fn remove_entry(&mut self, id: Uuid) -> Option<Entry> {
+        let pos = self.entries.iter().position(|e| e.uuid == id)?;
+        Some(self.entries.remove(pos))
+    }
+
+    /// Look up an entry by its UUID.
+    pub fn entry_by_id(&self, id: Uuid) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.uuid == id)
+    }
+
+    /// Look up a mutable reference to an entry by its UUID.
+    pub fn entry_by_id_mut(&mut self, id: Uuid) -> Option<&mut Entry> {
+        self.entries.iter_mut().find(|e| e.uuid == id)
+    }
+
+    /// Add a group to the database, replacing any existing group with the same UUID.
+    pub fn add_group(&mut self, group: Group) {
+        if let Some(existing) = self.groups.iter_mut().find(|g| g.uuid == group.uuid) {
+            *existing = group;
+        } else {
+            self.groups.push(group);
+        }
+    }
+
+    /// Remove a group by its UUID and strip that UUID from every entry's `groups` list.
+    pub fn remove_group(&mut self, id: Uuid) -> Option<Group> {
+        let pos = self.groups.iter().position(|g| g.uuid == id)?;
+        let removed = self.groups.remove(pos);
+        for entry in &mut self.entries {
+            entry.groups.retain(|g| *g != id);
+        }
+        Some(removed)
+    }
+
     /// Look up a group by its UUID.
     pub fn group_by_id(&self, id: Uuid) -> Option<&Group> {
         self.groups.iter().find(|g| g.uuid == id)
+    }
+
+    /// Look up a mutable reference to a group by its UUID.
+    pub fn group_by_id_mut(&mut self, id: Uuid) -> Option<&mut Group> {
+        self.groups.iter_mut().find(|g| g.uuid == id)
+    }
+
+    /// Iterate over all entries belonging to the given group UUID.
+    pub fn entries_in_group(&self, group_id: Uuid) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .filter(move |e| e.groups.contains(&group_id))
     }
 }
 
