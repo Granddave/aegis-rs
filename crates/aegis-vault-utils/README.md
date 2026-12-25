@@ -12,7 +12,7 @@ Rust library for reading, writing, encrypting, decrypting, and generating OTP co
 
 - **Full Aegis vault compatibility**: reads outer vault v1 (plaintext and AES-256-GCM / `scrypt` encrypted) and inner database versions **1, 2, and 3** (automatically migrating legacy v2 entry groups into v3 groups), and writes canonical v3 vaults.
 - **All 5 Aegis OTP algorithms**: TOTP (RFC 6238), HOTP (RFC 4226), Steam Guard, mOTP, and Yandex OTP (`yaotp`).
-- **Encryption & serialization**: create, modify, encrypt (`scrypt` + AES-256-GCM), and export Aegis vaults (including `exportable()` slot filtering).
+- **Encryption & serialization**: create, modify, encrypt (`scrypt` + AES-256-GCM), re-encrypt while preserving existing master key & slots (`VaultCredentials`), and export Aegis vaults (including `exportable()` slot filtering).
 - **`otpauth://` & `motp://` URIs**: parse and export standard OTP URIs for all 5 types.
 - **Typed errors & memory hygiene**: structured `thiserror` error types (`Error`, `CryptoError`, `OtpError`, `UriError`) and `zeroize`-backed secrets, PINs, and master keys with redacted `Debug`.
 
