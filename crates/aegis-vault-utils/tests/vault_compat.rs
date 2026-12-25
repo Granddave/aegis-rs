@@ -481,3 +481,83 @@ fn serialized_v3_json_omits_icon_metadata_when_icon_is_null() {
     assert!(!entry_obj.contains_key("icon_mime"));
     assert!(!entry_obj.contains_key("icon_hash"));
 }
+
+#[test]
+fn database_mutation_helpers_and_group_cleanup() {
+    let mut db = Database::new();
+    let work = Group::new("Work");
+    let work_id = work.uuid;
+    db.add_group(work);
+    assert_eq!(db.group_by_id(work_id).unwrap().name, "Work");
+
+    // Rename via group_by_id_mut
+    db.group_by_id_mut(work_id).unwrap().name = "Office".to_string();
+    assert_eq!(db.group_by_id(work_id).unwrap().name, "Office");
+
+    let mut entry = Entry::new(
+        "alice",
+        "GitHub",
+        EntryInfo::Totp(
+            TotpInfo::new(
+                Secret::from_base32("4SJHB4GSD43FZBAI7C2HLRJGPQ").unwrap(),
+                HashAlgorithm::Sha1,
+                6,
+                30,
+            )
+            .unwrap(),
+        ),
+    );
+    let entry_id = entry.uuid;
+    entry.groups.push(work_id);
+    db.add_entry(entry);
+
+    assert_eq!(db.entries_in_group(work_id).count(), 1);
+    db.entry_by_id_mut(entry_id).unwrap().favorite = true;
+    assert!(db.entry_by_id(entry_id).unwrap().favorite);
+
+    // Removing the group cleans up entry.groups automatically
+    let removed_group = db.remove_group(work_id).unwrap();
+    assert_eq!(removed_group.name, "Office");
+    assert!(db.entry_by_id(entry_id).unwrap().groups.is_empty());
+
+    // Removing the entry works
+    assert!(db.remove_entry(entry_id).is_some());
+    assert!(db.entry_by_id(entry_id).is_none());
+}
+
+#[test]
+fn encrypted_vault_exportable_strips_biometric_and_regular_when_backup_exists() {
+    let db = Database::new();
+    let base = db
+        .encrypt_with_scrypt_params("regular", 1024, 8, 1)
+        .unwrap();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&base.into_vault_file().to_json().unwrap()).unwrap();
+
+    // Case 1: Biometric + regular password slot => keeps regular, strips biometric
+    let regular_slot = raw["header"]["slots"][0].clone();
+    let bio_slot = serde_json::json!({
+        "type": 2,
+        "key": "aa".repeat(32),
+        "key_params": { "nonce": "11".repeat(12), "tag": "22".repeat(16) }
+    });
+    raw["header"]["slots"] = serde_json::Value::Array(vec![bio_slot.clone(), regular_slot.clone()]);
+    let VaultFile::Encrypted(enc1) = VaultFile::from_json(&raw.to_string()).unwrap() else {
+        panic!("expected encrypted");
+    };
+    let exp1 = enc1.exportable();
+    assert_eq!(exp1.header().slots.len(), 1);
+    assert!(matches!(&exp1.header().slots[0], Slot::Password(ps) if !ps.is_backup));
+
+    // Case 2: Biometric + regular + backup password slot => keeps ONLY backup slot
+    let mut backup_slot = regular_slot.clone();
+    backup_slot["uuid"] = serde_json::Value::String(Uuid::new_v4().to_string());
+    backup_slot["is_backup"] = serde_json::Value::Bool(true);
+    raw["header"]["slots"] = serde_json::Value::Array(vec![bio_slot, regular_slot, backup_slot]);
+    let VaultFile::Encrypted(enc2) = VaultFile::from_json(&raw.to_string()).unwrap() else {
+        panic!("expected encrypted");
+    };
+    let exp2 = enc2.exportable();
+    assert_eq!(exp2.header().slots.len(), 1);
+    assert!(matches!(&exp2.header().slots[0], Slot::Password(ps) if ps.is_backup));
+}
