@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-rs"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "aegis-vault-utils",
  "arboard",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-vault-utils"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
