@@ -1,183 +1,302 @@
+//! Cryptographic primitives and key-slot structures for Aegis vault encryption and decryption.
+
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 use base64::{Engine as _, engine::general_purpose};
-use color_eyre::eyre::{Result, eyre};
-use hex::FromHex;
-use serde::Deserialize;
+use uuid::Uuid;
+use zeroize::Zeroizing;
 
-use crate::vault::{Vault, VaultDatabase};
+use crate::error::{CryptoError, Error, Result};
 
-/// AES-GCM encryption parameters
-#[derive(Debug, Deserialize)]
-struct KeyParams {
-    nonce: String,
-    tag: String,
+/// Default Aegis `scrypt` cost parameter `N` (`2^15 = 32768`).
+pub const DEFAULT_SCRYPT_N: u32 = 32_768;
+
+/// Default Aegis `scrypt` block size parameter `r` (`8`).
+pub const DEFAULT_SCRYPT_R: u32 = 8;
+
+/// Default Aegis `scrypt` parallelization parameter `p` (`1`).
+pub const DEFAULT_SCRYPT_P: u32 = 1;
+
+/// AES-256 key length in bytes.
+pub const KEY_LEN: usize = 32;
+
+/// AES-GCM nonce length in bytes (96-bit).
+pub const NONCE_LEN: usize = 12;
+
+/// AES-GCM authentication tag length in bytes (128-bit).
+pub const TAG_LEN: usize = 16;
+
+/// Default `scrypt` salt length in bytes.
+pub const SALT_LEN: usize = 32;
+
+/// AES-256-GCM parameters (`nonce` and `tag`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyParams {
+    /// 96-bit (12-byte) AES-GCM nonce.
+    pub nonce: [u8; NONCE_LEN],
+    /// 128-bit (16-byte) AES-GCM authentication tag.
+    pub tag: [u8; TAG_LEN],
 }
 
-/// Password slot parameters (scrypt parameters + salt)
-#[derive(Debug, Deserialize)]
-struct PasswordSlot {
-    n: u32,
-    r: u32,
-    p: u32,
-    salt: String,
+/// `scrypt` key derivation parameters stored in a password slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScryptParams {
+    /// Cost parameter `N` (power of two, e.g. `32768`).
+    pub n: u32,
+    /// Block size parameter `r` (e.g. `8`).
+    pub r: u32,
+    /// Parallelization parameter `p` (e.g. `1`).
+    pub p: u32,
+    /// Salt bytes (typically 32 bytes).
+    pub salt: Vec<u8>,
 }
 
-/// Master key decryption slot types supported by Aegis
-#[derive(Debug, Deserialize)]
-#[serde(tag = "type")]
-enum SlotType {
-    #[serde(rename = "0")]
-    Raw,
-    #[serde(rename = "1")]
+/// Password-based key-wrapping slot (`type = 1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordSlot {
+    /// Unique slot UUID (v4).
+    pub uuid: Uuid,
+    /// AES-256-GCM ciphertext of the 32-byte master key.
+    pub key: Vec<u8>,
+    /// AES-256-GCM nonce and tag used to wrap `key`.
+    pub key_params: KeyParams,
+    /// `scrypt` parameters used to derive the wrapping key from the password.
+    pub scrypt: ScryptParams,
+    /// Whether this slot has been repaired (not affected by historical Aegis issue #95).
+    pub repaired: bool,
+    /// Whether this slot is a backup-only password slot.
+    pub is_backup: bool,
+}
+
+/// Master key wrapping slot in an encrypted vault header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Slot {
+    /// Raw AES key slot (`type = 0`).
+    Raw {
+        /// Unique slot UUID (v4).
+        uuid: Uuid,
+        /// Encrypted master key bytes.
+        key: Vec<u8>,
+        /// AES-256-GCM parameters for unwrapping `key`.
+        key_params: KeyParams,
+    },
+    /// Password-derived key slot (`type = 1`).
     Password(PasswordSlot),
-    #[serde(rename = "2")]
-    Biometric,
+    /// Android KeyStore biometric key slot (`type = 2`).
+    Biometric {
+        /// Unique slot UUID (v4).
+        uuid: Uuid,
+        /// Encrypted master key bytes.
+        key: Vec<u8>,
+        /// AES-256-GCM parameters for unwrapping `key`.
+        key_params: KeyParams,
+    },
 }
 
-/// Master key decryption slot
-#[derive(Debug, Deserialize)]
-struct Slot {
-    #[serde(flatten)]
-    #[serde(rename = "type")]
-    slot_type: SlotType,
-    key: String,
-    key_params: KeyParams,
-}
-
-/// Database encryption header
-#[derive(Debug, Deserialize)]
+/// Encryption header for an encrypted Aegis vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
-    /// List of master key decryption slots
-    slots: Option<Vec<Slot>>,
-    /// Master key encryption parameters
-    params: Option<KeyParams>,
+    /// Key slots wrapping the master key.
+    pub slots: Vec<Slot>,
+    /// AES-256-GCM parameters for the encrypted `db` payload.
+    pub params: KeyParams,
 }
 
-enum DecryptionError {
-    IncorrectPassword,
-    ParamError(String),
+fn fill_random(dest: &mut [u8]) -> std::result::Result<(), CryptoError> {
+    getrandom::fill(dest).map_err(|e| CryptoError::RandomGeneration(e.to_string()))
 }
 
-/// Derive master key from password
-fn derive_key(password: &[u8], slot: &PasswordSlot) -> Result<[u8; 32]> {
-    let salt_bytes =
-        Vec::from_hex(&slot.salt).map_err(|e| eyre!("Failed to decode salt hex: {}", e))?;
-
-    let n = (slot.n as f32).log2() as u8;
-    let scrypt_params = scrypt::Params::new(n, slot.r, slot.p)?;
-    let mut derived_key = [0u8; 32];
-    scrypt::scrypt(password, &salt_bytes, &scrypt_params, &mut derived_key)?;
-
-    Ok(derived_key)
+fn scrypt_log_n(n: u32, r: u32, p: u32) -> std::result::Result<scrypt::Params, CryptoError> {
+    if n < 2 || !n.is_power_of_two() {
+        return Err(CryptoError::InvalidScryptParams {
+            n,
+            r,
+            p,
+            reason: "N must be a power of two >= 2".to_string(),
+        });
+    }
+    let log_n = n.trailing_zeros() as u8;
+    scrypt::Params::new(log_n, r, p).map_err(|e| CryptoError::InvalidScryptParams {
+        n,
+        r,
+        p,
+        reason: e.to_string(),
+    })
 }
 
-fn decrypt_master_key(password: &str, slot: &Slot) -> Result<Vec<u8>, DecryptionError> {
-    let password_slot = match &slot.slot_type {
-        SlotType::Password(slot) => slot,
-        _ => {
-            return Err(DecryptionError::ParamError(
-                "Slot is not a password slot".to_string(),
-            ));
+fn derive_key(
+    password: &[u8],
+    params: &ScryptParams,
+) -> std::result::Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
+    let scrypt_params = scrypt_log_n(params.n, params.r, params.p)?;
+    let mut derived = Zeroizing::new([0u8; KEY_LEN]);
+    scrypt::scrypt(password, &params.salt, &scrypt_params, derived.as_mut())
+        .map_err(|e| CryptoError::KeyDerivation(e.to_string()))?;
+    Ok(derived)
+}
+
+enum SlotUnwrapError {
+    WrongPassword,
+    Crypto(CryptoError),
+}
+
+fn unwrap_password_slot(
+    password: &[u8],
+    slot: &PasswordSlot,
+) -> std::result::Result<Zeroizing<Vec<u8>>, SlotUnwrapError> {
+    let derived_key = derive_key(password, &slot.scrypt).map_err(SlotUnwrapError::Crypto)?;
+
+    let mut ciphertext = Vec::with_capacity(slot.key.len() + TAG_LEN);
+    ciphertext.extend_from_slice(&slot.key);
+    ciphertext.extend_from_slice(&slot.key_params.tag);
+
+    let cipher = Aes256Gcm::new((&*derived_key).into());
+    let nonce = Nonce::from(slot.key_params.nonce);
+    cipher
+        .decrypt(&nonce, ciphertext.as_ref())
+        .map(Zeroizing::new)
+        .map_err(|_| SlotUnwrapError::WrongPassword)
+}
+
+fn try_unwrap_master_key(password: &str, slots: &[Slot]) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    let password_slots: Vec<&PasswordSlot> = slots
+        .iter()
+        .filter_map(|s| match s {
+            Slot::Password(ps) => Some(ps),
+            _ => None,
+        })
+        .collect();
+
+    if password_slots.is_empty() {
+        return Err(Error::NoPasswordSlots);
+    }
+
+    let mut last_crypto_err: Option<CryptoError> = None;
+
+    for slot in password_slots {
+        match unwrap_password_slot(password.as_bytes(), slot) {
+            Ok(raw_key) => {
+                let key_len = raw_key.len();
+                let key_arr: [u8; KEY_LEN] =
+                    raw_key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| CryptoError::InvalidLength {
+                            field: "master key",
+                            expected: KEY_LEN,
+                            actual: key_len,
+                        })?;
+                return Ok(Zeroizing::new(key_arr));
+            }
+            Err(SlotUnwrapError::WrongPassword) => continue,
+            Err(SlotUnwrapError::Crypto(err)) => {
+                last_crypto_err = Some(err);
+            }
         }
-    };
-    let derived_key = derive_key(password.as_bytes(), password_slot)
-        .map_err(|e| DecryptionError::ParamError(format!("Failed to derive key: {}", e)))?;
+    }
 
-    let key_nonce = Vec::from_hex(&slot.key_params.nonce)
-        .map_err(|_| DecryptionError::ParamError("Failed to decode nonce".to_string()))?;
+    if let Some(err) = last_crypto_err {
+        return Err(Error::Crypto(err));
+    }
 
-    let mut master_key_cipher = Vec::from_hex(&slot.key)
-        .map_err(|_| DecryptionError::ParamError("Failed to decode master key cipher".to_string()))?
-        .to_vec();
-    master_key_cipher.extend_from_slice(
-        &Vec::from_hex(&slot.key_params.tag)
-            .map_err(|_| DecryptionError::ParamError("Failed to decode tag".to_string()))?,
+    Err(Error::WrongPassword)
+}
+
+/// Decrypt an encrypted Aegis database payload into its UTF-8 JSON string.
+pub(crate) fn decrypt_database_json(
+    password: &str,
+    header: &Header,
+    encrypted_db_b64: &str,
+) -> Result<Zeroizing<String>> {
+    let master_key = try_unwrap_master_key(password, &header.slots)?;
+
+    let mut db_cipher = general_purpose::STANDARD
+        .decode(encrypted_db_b64)
+        .map_err(CryptoError::InvalidBase64)?;
+    db_cipher.extend_from_slice(&header.params.tag);
+
+    let cipher = Aes256Gcm::new((&*master_key).into());
+    let nonce = Nonce::from(header.params.nonce);
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(&nonce, db_cipher.as_ref())
+            .map_err(|_| CryptoError::DecryptionFailed)?,
     );
 
-    // Decrypt master key
-    let cipher = Aes256Gcm::new((&derived_key).into());
-    let key_nonce = Nonce::try_from(key_nonce.as_slice())
-        .map_err(|_| DecryptionError::ParamError("Invalid nonce length".to_string()))?;
-    cipher
-        .decrypt(&key_nonce, master_key_cipher.as_ref())
-        .map_err(|_| DecryptionError::IncorrectPassword)
+    let json = String::from_utf8(plaintext.to_vec()).map_err(CryptoError::InvalidUtf8)?;
+    Ok(Zeroizing::new(json))
 }
 
-fn try_decrypt_master_key(password: &str, slots: &[Slot]) -> Result<Vec<u8>> {
-    // Only password based master key decryptions are supported
-    for slot in slots
-        .iter()
-        .filter(|s| matches!(s.slot_type, SlotType::Password(_)))
-        .collect::<Vec<&Slot>>()
-    {
-        let master_key = match decrypt_master_key(password, slot) {
-            Ok(key) => key,
-            Err(DecryptionError::IncorrectPassword) => {
-                // Either the password is incorrect or the slot is not a password slot
-                // Let's try the next slot
-                continue;
-            }
-            Err(DecryptionError::ParamError(e)) => {
-                eprintln!("{}", e);
-                continue;
-            }
-        };
+/// Encrypt a database JSON string with a password using the supplied `scrypt` parameters.
+pub(crate) fn encrypt_database_json(
+    password: &str,
+    db_json: &str,
+    scrypt_n: u32,
+    scrypt_r: u32,
+    scrypt_p: u32,
+) -> Result<(Header, String)> {
+    // Validate scrypt parameters before generating random bytes.
+    let _ = scrypt_log_n(scrypt_n, scrypt_r, scrypt_p)?;
 
-        return Ok(master_key);
-    }
+    let mut master_key = Zeroizing::new([0u8; KEY_LEN]);
+    fill_random(master_key.as_mut())?;
 
-    Err(eyre!("Failed to decrypt master key"))
-}
+    let mut salt = vec![0u8; SALT_LEN];
+    fill_random(&mut salt)?;
 
-/// Decrypt vault database from HEX encoded AES-GCM encrypted JSON to plain JSON
-///
-/// # Arguments
-/// * `password` - Password to decrypt the vault
-/// * `vault` - Vault to decrypt
-///
-/// # Returns
-/// * `Result` containing the decrypted database in JSON
-pub fn decrypt_database(password: &str, vault: Vault) -> Result<String> {
-    let slots = vault.header.slots.ok_or(eyre!("No slots in header"))?;
-    let params = vault.header.params.ok_or(eyre!("No params in header"))?;
-    let encrypted_db = match vault.db {
-        VaultDatabase::Encrypted(db) => db,
-        _ => return Err(eyre!("Database in vault is not encrypted")),
+    let scrypt_params = ScryptParams {
+        n: scrypt_n,
+        r: scrypt_r,
+        p: scrypt_p,
+        salt,
     };
+    let derived_key = derive_key(password.as_bytes(), &scrypt_params)?;
 
-    // Decrypt master key
-    let master_key = try_decrypt_master_key(password, &slots)?;
+    // Wrap the master key with the derived key.
+    let mut key_nonce_bytes = [0u8; NONCE_LEN];
+    fill_random(&mut key_nonce_bytes)?;
+    let key_cipher = Aes256Gcm::new((&*derived_key).into());
+    let wrapped = key_cipher
+        .encrypt(&Nonce::from(key_nonce_bytes), master_key.as_slice())
+        .map_err(|_| CryptoError::EncryptionFailed)?;
 
-    // Decode base64 and append tag
-    let db_contents_cipher = general_purpose::STANDARD.decode(encrypted_db)?;
-    let mut db_cipher: Vec<u8> = db_contents_cipher;
-    db_cipher.extend_from_slice(&Vec::from_hex(&params.tag)?);
+    let (wrapped_key, key_tag_slice) = wrapped.split_at(wrapped.len() - TAG_LEN);
+    let key_tag: [u8; TAG_LEN] = key_tag_slice
+        .try_into()
+        .map_err(|_| CryptoError::EncryptionFailed)?;
 
-    // Decrypt database with master key
-    let aes_context = Aes256Gcm::new_from_slice(&master_key)
-        .map_err(|e| eyre!("Invalid master key length: {}", e))?;
-    let db_nonce_bytes = Vec::from_hex(&params.nonce)?;
-    let db_nonce = Nonce::try_from(db_nonce_bytes.as_slice())
-        .map_err(|_| eyre!("Invalid database nonce length"))?;
-    let db_contents = aes_context
-        .decrypt(&db_nonce, db_cipher.as_ref())
-        .map_err(|e| eyre!("Failed to decrypt database: {}", e))?;
+    let slot = Slot::Password(PasswordSlot {
+        uuid: Uuid::new_v4(),
+        key: wrapped_key.to_vec(),
+        key_params: KeyParams {
+            nonce: key_nonce_bytes,
+            tag: key_tag,
+        },
+        scrypt: scrypt_params,
+        repaired: true,
+        is_backup: false,
+    });
 
-    // Parse database as UTF-8 JSON
-    let db_str = String::from_utf8(db_contents)
-        .map_err(|e| eyre!("Failed to parse database as UTF-8: {}", e))?;
+    // Encrypt the database JSON with the master key.
+    let mut db_nonce_bytes = [0u8; NONCE_LEN];
+    fill_random(&mut db_nonce_bytes)?;
+    let db_cipher = Aes256Gcm::new((&*master_key).into());
+    let encrypted = db_cipher
+        .encrypt(&Nonce::from(db_nonce_bytes), db_json.as_bytes())
+        .map_err(|_| CryptoError::EncryptionFailed)?;
 
-    Ok(db_str)
-}
+    let (db_ciphertext, db_tag_slice) = encrypted.split_at(encrypted.len() - TAG_LEN);
+    let db_tag: [u8; TAG_LEN] = db_tag_slice
+        .try_into()
+        .map_err(|_| CryptoError::EncryptionFailed)?;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    let header = Header {
+        slots: vec![slot],
+        params: KeyParams {
+            nonce: db_nonce_bytes,
+            tag: db_tag,
+        },
+    };
+    let encrypted_b64 = general_purpose::STANDARD.encode(db_ciphertext);
 
-    #[test]
-    fn test_decrypt_database() {
-        let vault_str = include_str!("../../tests/fixtures/aegis_encrypted.json");
-        let vault: Vault = serde_json::from_str(vault_str).expect("Failed to parse vault");
-        let _decrypted = decrypt_database("test", vault).expect("Failed to decrypt database");
-    }
+    Ok((header, encrypted_b64))
 }
