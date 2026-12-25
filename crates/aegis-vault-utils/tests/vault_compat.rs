@@ -503,9 +503,11 @@ fn database_mutation_helpers_and_group_cleanup() {
     db.add_group(work);
     assert_eq!(db.group_by_id(work_id).unwrap().name, "Work");
 
-    // Rename via group_by_id_mut
+    // Rename via group_by_id_mut and verify group_by_name
     db.group_by_id_mut(work_id).unwrap().name = "Office".to_string();
     assert_eq!(db.group_by_id(work_id).unwrap().name, "Office");
+    assert_eq!(db.group_by_name("Office").unwrap().uuid, work_id);
+    assert!(db.group_by_name("Work").is_none());
 
     let mut entry = Entry::new(
         "alice",

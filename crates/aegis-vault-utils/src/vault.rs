@@ -270,6 +270,11 @@ impl Database {
         self.groups.iter_mut().find(|g| g.uuid == id)
     }
 
+    /// Look up a group by its exact name.
+    pub fn group_by_name(&self, name: &str) -> Option<&Group> {
+        self.groups.iter().find(|g| g.name == name)
+    }
+
     /// Iterate over all entries belonging to the given group UUID.
     pub fn entries_in_group(&self, group_id: Uuid) -> impl Iterator<Item = &Entry> {
         self.entries
