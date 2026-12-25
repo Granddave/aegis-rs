@@ -234,6 +234,19 @@ impl Entry {
             info,
         }
     }
+
+    /// Generate an OTP code for this entry at the current system time (or current counter for HOTP).
+    pub fn generate_otp(&self) -> std::result::Result<String, crate::error::OtpError> {
+        self.info.generate()
+    }
+
+    /// Generate an OTP code for this entry at a specific UNIX timestamp.
+    pub fn generate_otp_at(
+        &self,
+        timestamp: u64,
+    ) -> std::result::Result<String, crate::error::OtpError> {
+        self.info.generate_at(timestamp)
+    }
 }
 
 fn to_json_pretty_4<T: Serialize>(value: &T) -> Result<String> {

@@ -123,7 +123,7 @@ pub enum OtpError {
     #[error("unsupported OTP type: {0}")]
     UnsupportedType(String),
 
-    /// An unrecognized hash algorithm name was encountered.
+    /// An unrecognized or incompatible hash algorithm was used.
     #[error("unsupported hash algorithm: {0}")]
     UnsupportedAlgorithm(String),
 
@@ -146,12 +146,4 @@ pub enum OtpError {
     /// A required PIN was missing for an mOTP or Yandex entry.
     #[error("PIN is required for this OTP type")]
     MissingPin,
-
-    /// Code generation for this OTP type is not implemented yet.
-    #[error("OTP generation for type `{0}` is not implemented yet")]
-    NotImplemented(&'static str),
-
-    /// The underlying OTP generator returned an error.
-    #[error("OTP generation failed: {0}")]
-    GenerationFailed(String),
 }
